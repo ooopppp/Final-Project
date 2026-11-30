@@ -1,0 +1,9 @@
+*.exe
+*.o
+/inventory
+/checker
+/runs/
+
+/assignment.pdf
+/checker.c
+/tests/
