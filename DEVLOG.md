@@ -102,3 +102,14 @@ store.products -> Product A -> Product B -> NULL
 | 12/12～12/14 | Demo 練習：程式分工、指標、free、錯誤順序與修改規則 |
 
 每個完成且驗證的階段建立 commit 並 push main；每次修改重跑先前通過測資。公開測資完成後，補測錯誤順序／失敗狀態、FIFO 刪空再進貨、贈品重選與 tie-break、存讀檔保留名稱空白／下一批次 ID／關閉購物車／最後無換行等案例。
+
+## 2026-12-02：第 1～3 小步（資料型別）
+
+- 合作方式已調整為學生寫程式，Codex 拆解步驟、說明概念、協助 debug 與驗證；不由 Codex 直接完成後續實作。
+- 學生在 `store.h` 完成 `Batch`、`Product`、`Store`。商品用 next 串接，每個商品以 head／tail 管理批次；Store 保存商品串列入口及全系統下一批次 ID。
+- Codex 提供欄位與型別建議，指出匿名 struct 的自我參照問題及 Product 拼字錯誤，由學生修正；本次提交操作未改寫學生的 C 程式碼。
+- VS Code IntelliSense 曾對合法 Batch 宣告顯示型別錯誤，重建資料庫未消失。診斷顯示使用正確 GCC 及 C 模式，但標準為 gnu23／C23，與 Makefile 的 C11 不同。學生把 IntelliSense 改為 c11 後回報紅線消失；未進一步證明擴充套件內部原因。
+- 實際執行 `mingw32-make`：成功，沒有警告；`python scripts/test_quit.py`：5/5 通過。`git diff --check -- store.h` 提示 next_batch_id 宣告行有行尾空白，保留學生排版，未影響編譯。
+- 本次只提交型別定義與此紀錄。main.c 的排版修改及本機 .vscode 設定未納入此階段。
+- 尚未建立節點，沒有 malloc／free；初始化、IMPORT、QUERY 等功能仍未實作。本次未重跑尚未通過的 P01～P10，也未重新驗證 Linux。
+- 下一小步為學生實作 `store_init`：products 設為 NULL，next_batch_id 設為 1，再接入 main。
