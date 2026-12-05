@@ -7,8 +7,14 @@ int main(void)
     /* 128 input characters, optional CRLF, and the string terminator. */
     char line[131];
 
-    while (fgets(line, sizeof line, stdin) != NULL) {
-        if (!store_execute_command(line)) {
+    Store store;
+    store_init(&store); 
+
+
+    while (fgets(line, sizeof line, stdin) != NULL) 
+    {
+        if (!store_execute_command(line)) 
+        {
             break;
         }
     }
