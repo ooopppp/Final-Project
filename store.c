@@ -60,6 +60,23 @@ int store_execute_command(Store *store, const char *line)
         sscanf(line, "%15s %15s %15s %d", command, cid, pid, &qty);
         store_add(store, cid, pid, qty);
     }
+    else if (strcmp(command, "CHECKOUT") == 0)
+    {
+        char cid[16];
+
+        sscanf(line, "%15s %15s", command, cid);
+        store_checkout(store, cid);    
+    }
+    else if (strcmp(command, "PROMO") == 0)
+    {
+        char aid[16];
+        char bid[16];
+        int n;
+        int percent;
+
+        sscanf(line, "%15s %15s %d %15s %d",command, aid, &n, bid, &percent);        
+        store_promo(store, aid, n, bid, percent);    
+    }
     
     /* shortcut: Only QUIT is implemented; add commands in later milestones. */
     return 1;
@@ -79,6 +96,12 @@ void store_init(Store *store)
         store->carts[i].item_count = 0;
         store->carts[i].id[0] = '\0';
     }
+
+    store->promo.active = 0;
+    store->promo.a = NULL;
+    store->promo.b = NULL;
+    store->promo.n = 0;
+    store->promo.percent = 100;
 }
 
 Product *store_find_product(Store *store, const char *id)
@@ -477,9 +500,9 @@ int product_take_stock(Product *product, int qty)
 
 void cart_sort_items(Cart *cart)
 {
-    for (int i = 0; i < cart ->item_count - 2; i ++)
+    for (int i = 0; i < cart->item_count - 1; i++)
     {
-        for (int j = 0; j < cart ->item_count - 1; j ++)
+        for (int j = i + 1; j < cart->item_count; j++)
         {
             if (strcmp(cart->items[i].product->id,cart->items[j].product->id) > 0)
             {
@@ -491,3 +514,181 @@ void cart_sort_items(Cart *cart)
         }
     }
 }   
+
+void store_checkout(Store *store, const char *cid)
+{
+    Cart *cart = store_find_cart(store, cid);
+
+    if (cart == NULL)
+    {
+        printf("ERR NO_CART\n");
+        return;
+    }
+
+    // 成功或失敗都 inactive ，但保留 item 來結帳。
+    cart->active = 0;
+
+    cart_sort_items(cart);
+
+    for (int i = 0; i < cart->item_count; i++)
+    {
+        CartItem *item = &cart->items[i];
+        Product *product = item->product;
+
+        // 先檢查價格再庫存。
+        if (product->price == -1)
+        {
+            printf("ERR NO_PRICE\n");
+            return;
+        }
+
+        int stock = 0;
+        Batch *batch = product->head;
+
+        while (batch != NULL)
+        {
+            stock += batch->qty;
+            batch = batch->next;
+        }
+
+        if (stock < item->qty)
+        {
+            printf("ERR INSUFFICIENT %s\n", product->id);
+            return;
+        }
+    }
+
+    // 計算有無 promo
+    int promo_applies = 0;
+
+    if (store->promo.active == 1)
+    {
+        for (int i = 0; i < cart->item_count; i++)
+        {
+            CartItem *item = &cart->items[i];
+
+            if (item->product == store->promo.a &&item->qty >= store->promo.n)
+            {
+                promo_applies = 1;
+                break;
+            }
+        }
+    }
+
+
+    /* 所有商品檢查通過，下一步計價並扣貨。 */
+
+    int total = 0, cost = 0;
+    printf("RECEIPT %s\n", cid);
+
+    for (int i = 0; i < cart->item_count; i++)
+    {
+        CartItem *item = &cart->items[i];
+        Product *product = item->product;
+
+        int percent = 100;
+
+        if (promo_applies == 1 && product == store->promo.b)
+        {
+            percent = store->promo.percent;
+        }
+
+        int subtotal = (product->price * item->qty * percent + 50) / 100;
+
+        total += subtotal;
+        cost += product_take_stock(product, item->qty);
+
+        if (percent == 100)
+        {
+            printf("  %s x%d @%d = %d\n", product->id, item->qty,
+                 product->price, subtotal);
+            }
+        else
+        {
+            printf("  %s x%d @%d *%d%% = %d\n", product->id, item->qty
+                , product->price, percent, subtotal);
+        }
+    }
+
+    printf("TOTAL %d\n", total);
+    printf("COST %d\n", cost);
+
+    int gift_target = total / 1000;
+    int gift_given = 0; //應送
+    int gift_cost = 0; //已送   
+
+    while (gift_given < gift_target)
+    {
+        Product *gift = store_find_gift(store);
+
+        if (gift == NULL)
+        {
+            break;
+        }
+
+        int unit_cost = product_take_stock(gift, 1);
+
+        gift_cost += unit_cost;
+        gift_given++;
+
+        printf("GIFT %s @%d\n", gift->id, unit_cost); //進貨成本
+    }
+
+    if (gift_given == 0)
+    {
+        printf("GIFT none\n");
+    }
+
+    if (gift_given < gift_target) 
+    {
+        printf("GIFT_SHORT %d\n", gift_target - gift_given);
+    }
+
+    printf("PROFIT %d\n", total - cost - gift_cost);
+
+    //gift costs 獨立記錄，不加進 COGS
+    store->revenue += total;
+    store->cogs += cost;
+    store->gift_cost += gift_cost;
+}
+
+void store_promo(Store *store, const char *aid, int n, 
+    const char *bid, int percent)
+{
+    store->promo.a = store_find_product(store, aid);
+    store->promo.b = store_find_product(store, bid);
+    store->promo.n = n;
+    store->promo.percent = percent;
+    store->promo.active = 1;
+
+    printf("OK PROMO\n");
+}
+
+Product *store_find_gift(Store *store)
+{
+    Product *best = NULL;
+    int best_margin = 0;
+
+    Product *product = store->products;
+
+    while (product != NULL)
+    {
+        //已定價且有庫存
+        if (product->price != -1 && product->head != NULL)
+        {
+            //差額越小越優先
+            int margin = product->price - product->head->unit_cost;
+
+            if (best == NULL || margin < best_margin ||
+                (margin == best_margin && strcmp(product->id, best->id) < 0))
+            {
+                best = product;
+                best_margin = margin;
+            }
+        }
+
+        product = product->next;
+    }
+
+    return best;
+}

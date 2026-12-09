@@ -39,6 +39,15 @@ typedef struct Cart
     int active; 
 }Cart;
 
+typedef struct Promo
+{
+    int active;
+    Product *a;
+    int n;
+    Product *b;
+    int percent;
+}Promo;
+
 typedef struct Store
 {
     Product* products; // 指向 first product
@@ -47,6 +56,7 @@ typedef struct Store
     int cogs; //累計售出商品的進貨成本
     int gift_cost;
     Cart carts[10];
+    Promo promo;
 }Store;
 //Store 是進入data的起點：先從 products 找到商品，再從商品的 head 找到它的批次。
 
@@ -96,4 +106,13 @@ int product_take_stock(Product *product, int qty);
 
 //把 cart 按 product ID 排序
 void cart_sort_items(Cart *cart);
+
+//開始 CHECKOUT
+void store_checkout(Store *store, const char *cid);
+
+//算 promotion
+void store_promo(Store *store, const char *aid, int n, const char *bid, int percent);
+
+//送贈品
+Product *store_find_gift(Store *store);
 #endif
