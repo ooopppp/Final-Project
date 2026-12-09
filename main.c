@@ -13,11 +13,13 @@ int main(void)
 
     while (fgets(line, sizeof line, stdin) != NULL) 
     {
-        if (!store_execute_command(line)) 
+        if (!store_execute_command(&store, line)) 
         {
             break;
         }
     }
+
+    store_free(&store);
 
     return 0;
 }

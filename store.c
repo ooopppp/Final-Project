@@ -4,7 +4,7 @@
 
 #include "store.h"
 
-int store_execute_command(const char *line)
+int store_execute_command(Store *store, const char *line)
 {
     char command[16];
 
@@ -18,7 +18,49 @@ int store_execute_command(const char *line)
         puts("BYE");
         return 0;
     }
+    else if (strcmp(command, "IMPORT") == 0)
+    {
+        char filename[131];
 
+        sscanf(line, "%15s %130s", command, filename);
+        store_import(store, filename);
+    }
+    else if (strcmp(command, "QUERY") == 0)
+    {
+        char id[16];
+
+        sscanf(line, "%15s %15s", command, id);
+        store_query(store, id);
+    }
+    else if (strcmp(command, "PRICE") == 0)
+    {
+        char id[16];
+        int price;
+
+        sscanf(line, "%15s %15s %d", command, id, &price);
+        store_price(store, id, price);
+    }
+    else if (strcmp(command, "REPORT") == 0)
+    {
+        store_report(store);
+    }
+    else if (strcmp(command, "CART") == 0)
+    {
+        char id[16];
+
+        sscanf(line, "%15s %15s", command, id);
+        store_cart(store, id);
+    }
+    else if (strcmp(command, "ADD") == 0)
+    {
+        char cid[16];
+        char pid[16];
+        int qty;
+
+        sscanf(line, "%15s %15s %15s %d", command, cid, pid, &qty);
+        store_add(store, cid, pid, qty);
+    }
+    
     /* shortcut: Only QUIT is implemented; add commands in later milestones. */
     return 1;
 }
@@ -27,6 +69,16 @@ void store_init(Store *store)
 {
     store -> products = NULL;    
     store -> next_batch_id = 1;
+    store->revenue = 0;
+    store->cogs = 0;
+    store->gift_cost = 0;
+
+    for (int i = 0; i < 10; i ++)
+    {
+        store->carts[i].active = 0;
+        store->carts[i].item_count = 0;
+        store->carts[i].id[0] = '\0';
+    }
 }
 
 Product *store_find_product(Store *store, const char *id)
@@ -125,3 +177,317 @@ void store_free(Store *store)
 }
 /**先存 next node address，再free current node，最後移到 next node */
 
+int product_add_batch(Store *store, Product *product, int qty, int unit_cost)
+{
+    Batch *batch = malloc(sizeof *batch);
+
+    if (batch == NULL)
+    {
+        return 0;
+    }
+
+    batch->id = store->next_batch_id;
+    batch->qty = qty;
+    batch->unit_cost = unit_cost;
+    batch->next = NULL;
+
+    if (product -> tail == NULL)
+    {
+        product->head = batch;    
+    }
+    else 
+    {
+        product->tail->next = batch;
+    }
+
+    //最後都要讓 product->tail 指向 new batch
+    product->tail = batch;
+
+    store->next_batch_id ++;
+
+    return 1;
+}
+
+void store_import(Store *store, const char *filename)
+{
+    FILE *fp = fopen(filename, "r");
+
+    if (fp == NULL)
+    {
+        printf ("ERR FILE_OPEN\n");
+
+        return;
+    }
+
+    char line[131];
+    int batch_count = 0;
+    
+    while (fgets(line, sizeof line, fp) != NULL)
+    {
+        //解析 Import 並加入庫存(找到sep sign)
+        char *name_sep = strstr(line, "###");
+        char *qty_sep = strstr(line, "@@@");
+        char *cost_sep = strstr(line, "&&&");
+
+        //sep 位置改成 string end
+        *name_sep = '\0';
+        *qty_sep = '\0';
+        *cost_sep = '\0';
+
+        // sep sign 都有 3 char
+        char *id = line;
+        char *name = name_sep + 3;
+        int qty = atoi(qty_sep + 3);
+        int unit_cost = atoi(cost_sep + 3);
+        // atoi 把 string 轉成 int 
+
+        Product *product = store_find_product(store, id);
+
+        if (product == NULL)
+        {
+            product = product_create(id, name);
+            if (product == NULL)
+            {
+                fclose(fp); // 關閉 import。
+                store_free(store); //釋放商店資料。
+                exit(EXIT_FAILURE); // end code (FAIL Status)。
+            }
+            store_insert_product(store, product);
+        }
+
+        int success = product_add_batch(store, product, qty, unit_cost);
+
+        if (success == 0)
+        {
+            fclose(fp);
+            store_free(store);
+            exit(EXIT_FAILURE);
+        }
+        else 
+        {
+            batch_count ++;
+        }
+    }
+
+    fclose(fp);
+
+    printf("OK IMPORT %d\n", batch_count);
+}
+
+void store_query(Store *store, const char *id)
+{
+    Product *product = store_find_product(store, id);
+
+    if (product == NULL)
+    {
+        printf ("ERR NO_PRODUCT\n");
+
+        return;
+    }
+
+    int stock = 0;
+    Batch *batch = product->head;
+
+    while (batch != NULL)
+    {
+        stock += batch->qty;
+        batch = batch->next;
+    }
+
+    /* 輸出 product info */
+    if (product->price == -1)
+    {
+        //尚未定價
+        printf("QUERY %s %s price=none stock=%d\n", product->id, product->name, stock);
+    }
+    else
+    {
+        //已定價    
+        printf("QUERY %s %s price=%d stock=%d\n", product->id, product->name,
+            product->price, stock);
+    }
+
+    /* 重新從 first batch 開始，輸出 batch info */
+    batch = product->head;
+
+    while (batch != NULL)
+    {
+        printf("  #%d qty=%d cost=%d\n", batch->id, batch->qty, batch->unit_cost);
+
+        batch = batch->next;
+    }
+}
+
+void store_price(Store *store, const char *id, int price)
+{
+    Product *product = store_find_product(store, id);
+
+    if (product == NULL)
+    {
+        printf("ERR NO_PRODUCT\n");
+
+        return;
+    }
+
+    product->price = price;
+    printf("OK PRICE %s %d\n", product->id, product->price);
+}
+
+void store_report(Store *store)
+{
+    printf("REPORT\n");
+
+    Product *product = store->products;
+
+    while (product != NULL)
+    {
+        int stock = 0;
+        int value = 0;
+
+        //start from the first
+        Batch *batch = product->head;
+
+        while (batch != NULL)
+        {
+            stock += batch->qty;
+            value += batch->qty * batch->unit_cost;
+            batch = batch->next;
+        }
+
+        if (stock > 0)
+        {
+            printf("  %s stock=%d value=%d\n", product->id, stock, value);
+        }
+
+        product = product->next;
+    }
+
+    printf("REVENUE %d\n", store->revenue);
+    printf("COGS %d\n", store->cogs);
+    printf("GIFTCOST %d\n", store->gift_cost);
+    printf("PROFIT %d\n", store->revenue - store->cogs - store->gift_cost);
+}
+
+void store_cart(Store *store, const char *id)
+{
+    for (int i = 0; i < 10; i ++)
+    {
+        Cart *cart = &store->carts[i];
+
+        if (cart->active == 0)
+        {
+            strcpy(cart->id, id);
+            cart->item_count = 0;
+            cart->active = 1;
+
+            printf("OK CART %s\n", cart->id);
+            return;
+        }
+    }
+}
+
+Cart *store_find_cart(Store *store, const char *id)
+{
+    for (int i = 0; i < 10; i ++)
+    {
+        Cart *cart = &store->carts[i];
+
+        if (cart->active == 1 && strcmp(cart->id, id) == 0)
+        {
+            return cart;
+        }
+    }
+
+    return NULL;
+}
+
+void store_add(Store *store, const char *cid, const char *pid, int qty)
+{
+    Cart *cart = store_find_cart(store, cid);
+    if (cart == NULL)
+    {
+        printf("ERR NO_CART\n");
+        return;
+    }
+
+    //找商品
+    Product *product = store_find_product(store, pid);
+    if (product == NULL)
+    {
+        printf("ERR NO_PRODUCT\n");
+        return;
+    }
+
+    // 有這個商品：累加
+    for (int i = 0; i < cart->item_count; i++)
+    {
+        CartItem *item = &cart->items[i];
+
+        if (item->product == product)
+        {
+            item->qty += qty;
+            printf("OK ADD %s %s %d\n", cid, pid, item->qty);
+            return;
+        }
+    }
+
+    // 尚未加入這個商品：使用下一個空位
+    CartItem *item = &cart->items[cart->item_count];
+    item->product = product;
+    item->qty = qty;
+    cart->item_count++;
+
+    printf("OK ADD %s %s %d\n", cid, pid, item->qty);
+}
+
+int product_take_stock(Product *product, int qty)
+{
+    int cost = 0;
+
+    while (qty > 0)
+    {
+        Batch *batch = product->head;
+        int take = qty;
+
+        if (take > batch->qty)
+        {
+            take = batch->qty;
+        }
+
+        cost += take * batch->unit_cost;
+        batch->qty -= take;
+        qty -= take;
+
+        //這一批耗盡，立即移除並 free
+        if (batch->qty == 0)
+        {
+            product->head = batch->next;
+
+            if (product->head == NULL)
+            {
+                product->tail = NULL;
+            }
+
+            free(batch);
+        }
+    }
+
+    return cost;
+}
+
+void cart_sort_items(Cart *cart)
+{
+    for (int i = 0; i < cart ->item_count - 2; i ++)
+    {
+        for (int j = 0; j < cart ->item_count - 1; j ++)
+        {
+            if (strcmp(cart->items[i].product->id,cart->items[j].product->id) > 0)
+            {
+                //交換要交換整個 CartItem，不能只換 item's pointer。
+                CartItem temp = cart->items[i];
+                cart->items[i] = cart->items[j];
+                cart->items[j] = temp;
+            }
+        }
+    }
+}   
