@@ -84,6 +84,13 @@ int store_execute_command(Store *store, const char *line)
         sscanf(line, "%15s %130s", command, filename);        
         store_save(store, filename);    
     }
+    else if (strcmp(command, "LOAD") == 0)
+    {
+        char filename[131];
+        
+        sscanf(line, "%15s %130s", command, filename);
+        store_load(store, filename);       
+    }
 
     
     /* shortcut: Only QUIT is implemented; add commands in later milestones. */
@@ -790,3 +797,120 @@ void store_save(Store *store, const char *filename)
     printf("OK SAVE\n");
 }
 
+void store_load(Store *store, const char *filename)
+{
+    FILE *fp = fopen(filename, "r");
+
+    if (fp == NULL)
+    {
+        printf("ERR FILE_OPEN\n");
+        return;
+    }
+
+    store_free(store);
+    store_init(store);
+
+    char line[131];
+    int saved_next_batch_id;
+    int product_count;
+
+    //讀取下一個批次編號 (先保留) 
+    fgets(line, sizeof line, fp);
+    sscanf(line, "NEXT_BATCH %d", &saved_next_batch_id);
+
+    //讀取 product count
+    fgets(line, sizeof line, fp);
+    sscanf(line, "PRODUCTS %d", &product_count);
+
+    for (int i = 0; i < product_count; i++)
+    {
+        char id[16];
+        int price;
+
+        //第一行：商品 ID 與 price
+        fgets(line, sizeof line, fp);
+        sscanf(line, "%15s %d", id, &price);
+
+        //第二行：完整名稱 (移除\n)
+        fgets(line, sizeof line, fp);
+        line[strcspn(line, "\r\n")] = '\0';
+
+        Product *product = product_create(id, line);
+
+        if (product == NULL)
+        {
+            fclose(fp);
+            store_free(store);
+            exit(EXIT_FAILURE);
+        }
+
+        product->price = price;
+        store_insert_product(store, product);
+    }
+
+    //暫時避免未使用警告；完整載入後再恢復此編號
+    (void)saved_next_batch_id;
+
+    //讀取 promo
+    fgets(line, sizeof line, fp);
+    sscanf(line, "PROMO %d", &store->promo.active);
+
+    if (store->promo.active == 1)
+    {
+        char aid[16];
+        char bid[16];
+        int n;
+        int percent;
+
+        fgets(line, sizeof line, fp);
+        sscanf(line, "%15s %d %15s %d", aid, &n, bid, &percent);
+
+        store->promo.a = store_find_product(store, aid);
+        store->promo.b = store_find_product(store, bid);
+        store->promo.n = n;
+        store->promo.percent = percent;
+    }
+
+    //讀取 cogs
+    fgets(line, sizeof line, fp);
+    sscanf(line, "TOTALS %d %d %d",
+        &store->revenue, &store->cogs, &store->gift_cost);
+
+    //讀取 batch count
+    int batch_count;
+
+    fgets(line, sizeof line, fp);
+    sscanf(line, "BATCHES %d", &batch_count);
+
+    // 重建每個 batch
+    for (int i = 0; i < batch_count; i++)
+    {
+        char pid[16];
+        int batch_id;
+        int qty;
+        int unit_cost;
+
+        fgets(line, sizeof line, fp);
+        sscanf(line, "%15s %d %d %d",
+            pid, &batch_id, &qty, &unit_cost);
+
+        Product *product = store_find_product(store, pid);
+        int success = product_add_batch(store, product, qty, unit_cost);
+
+        if (success == 0)
+        {
+            fclose(fp);
+            store_free(store);
+            exit(EXIT_FAILURE);
+        }
+
+        //保留存檔中的原 batch id
+        product->tail->id = batch_id;
+    }
+
+    //恢復存檔記錄的 next batch id
+    store->next_batch_id = saved_next_batch_id;
+
+    fclose(fp);
+    printf("OK LOAD\n");
+}

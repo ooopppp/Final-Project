@@ -116,6 +116,9 @@ void store_promo(Store *store, const char *aid, int n, const char *bid, int perc
 //送贈品
 Product *store_find_gift(Store *store);
 
-//Implement SAVE，把store status 寫進 file
+// Implement SAVE，把store status 寫進 file
 void store_save(Store *store, const char *filename);
+
+// Implement LOAD
+void store_load(Store *store, const char *filename);
 #endif
