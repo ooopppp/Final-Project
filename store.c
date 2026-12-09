@@ -77,6 +77,14 @@ int store_execute_command(Store *store, const char *line)
         sscanf(line, "%15s %15s %d %15s %d",command, aid, &n, bid, &percent);        
         store_promo(store, aid, n, bid, percent);    
     }
+    else if (strcmp(command, "SAVE") == 0)
+    {
+        char filename[131];
+        
+        sscanf(line, "%15s %130s", command, filename);        
+        store_save(store, filename);    
+    }
+
     
     /* shortcut: Only QUIT is implemented; add commands in later milestones. */
     return 1;
@@ -692,3 +700,93 @@ Product *store_find_gift(Store *store)
 
     return best;
 }
+
+void store_save(Store *store, const char *filename)
+{
+    FILE *fp = fopen(filename, "w");
+
+    if (fp == NULL)
+    {
+        printf ("ERR FILE_OPEN\n");
+
+        return;
+    }
+
+    int product_count = 0;
+    int batch_count = 0;
+    Product *product = store->products;
+
+    //計算 prodcut 與剩餘 batch 的 node 
+    while (product != NULL)
+    {
+        product_count++;
+
+        Batch *batch = product->head;
+        while (batch != NULL)
+        {
+            batch_count++;
+            batch = batch->next;
+        }
+
+        product = product->next;
+    }
+
+    //1.下一個批次 ID 
+    fprintf(fp, "NEXT_BATCH %d\n", store->next_batch_id);
+
+    //2.all product(包含已售完)
+    fprintf(fp, "PRODUCTS %d\n", product_count);
+
+    product = store->products;
+    while (product != NULL)
+    {
+        fprintf(fp, "%s %d\n", product->id, product->price);
+        fprintf(fp, "%s\n", product->name);
+
+        product = product->next;
+    }
+
+    //3.promo 
+    fprintf(fp, "PROMO %d\n", store->promo.active);
+
+    if (store->promo.active == 1)
+    {
+        fprintf(fp, "%s %d %s %d\n",
+                store->promo.a->id,
+                store->promo.n,
+                store->promo.b->id,
+                store->promo.percent);
+    }
+
+    //4.累計金額
+    fprintf(fp, "TOTALS %d %d %d\n",
+            store->revenue,
+            store->cogs,
+            store->gift_cost);
+
+    //5.剩餘批次：先商品 ID ，再 FIFO  
+    fprintf(fp, "BATCHES %d\n", batch_count);
+
+    product = store->products;
+    while (product != NULL)
+    {
+        Batch *batch = product->head;
+
+        while (batch != NULL)
+        {
+            fprintf(fp, "%s %d %d %d\n",
+                    product->id,
+                    batch->id,
+                    batch->qty,
+                    batch->unit_cost);
+
+            batch = batch->next;
+        }
+
+        product = product->next;
+    }
+
+    fclose(fp);
+    printf("OK SAVE\n");
+}
+
